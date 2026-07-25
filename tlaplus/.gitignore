@@ -1,0 +1,10 @@
+# TLC model-checker generated artifacts
+states/
+*_TTrace_*.tla
+*_TTrace_*.bin
+*.st
+*.fp
+
+# TLC error/trace dumps
+*.dot
+*.out
