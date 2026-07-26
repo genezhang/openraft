@@ -1,0 +1,13 @@
+# TLC model-checker generated artifacts
+states/
+*_TTrace_*.tla
+*_TTrace_*.bin
+*.st
+*.fp
+
+# TLC error/trace dumps
+*.dot
+*.out
+
+# Locally downloaded model checker (fetched by run.sh / CI, not committed)
+tla2tools.jar
