@@ -3,6 +3,37 @@
 This directory contains TLA+ specifications for verifying OpenRaft's protocol
 extensions beyond standard Raft.
 
+## What these results do and do not claim
+
+A passing TLC run here proves a **precise, bounded** statement:
+
+> *Within the stated finite bounds, and for the behaviors modeled as in-scope,
+> no reachable state violates the listed invariants.*
+
+It does **not** prove the unbounded protocol correct, and it does **not**
+automatically validate the Rust implementation. It validates the **modeled
+behaviors** — which map to specific handlers in the code — and only those. In
+particular, snapshots/compaction and liveness are out of scope, and the models
+are **hand-maintained**: if the mapped Rust handlers change, the specs must be
+updated by hand or they silently drift out of correspondence.
+
+Companion docs (added in response to the
+[#1869](https://github.com/databendlabs/openraft/discussions/1869) review):
+
+| Doc | Answers |
+|---|---|
+| [`TRACEABILITY.md`](./TRACEABILITY.md) | Which Rust transition each TLA+ action maps to; what is in scope vs. deliberately out of scope (crashes, dup, reorder, restart, snapshots, liveness). |
+| [`INVARIANTS.md`](./INVARIANTS.md) | Plain-English list of every checked invariant, per module, and the Raft safety property it corresponds to. |
+| [`REPRODUCE.md`](./REPRODUCE.md) | Pinned TLC/Java versions, exact commands, per-model bounds, expected state counts, and the honest maintenance cost. |
+| [`run.sh`](./run.sh) | One-command driver: `./run.sh fast` \| `full` \| `negative`. CI-ready. |
+
+**Checker has teeth:** `LogReplicationBroken.tla` is a deliberately broken spec
+that reintroduces one real defect; TLC *must* report an
+`Inv_LogLidMonotonic` violation for it. `run.sh` scores a clean run there as a
+failure. This proves the checker catches the failure class the positive results
+claim to rule out. See [`INVARIANTS.md`](./INVARIANTS.md#negative-test).
+
+
 ## Summary
 
 We work across **two repos** with different API surfaces:
@@ -359,5 +390,36 @@ by truncation. The full-copy model can never reach such a state.
 ```bash
 java -cp tla2tools.jar tlc2.TLC -deadlock MCLogReplicationAE
 ```
+
+## LogReplicationBroken Module (negative test — must fail)
+
+### `LogReplicationBroken.tla`
+
+A **deliberately broken** copy of `LogReplication.tla`, requested by the
+[#1869](https://github.com/databendlabs/openraft/discussions/1869) review to
+prove the checker catches the failure class it targets. It is
+character-for-character identical to `LogReplication.tla` except the `Replicate`
+action, which reverts to the original unsound full-copy that does **not** adopt
+the leader's vote or step the follower down.
+
+With that one defect, a committed Leader can copy a higher leader's log, keep
+its leadership, and propose its own *lower* leader-id entry on top — an
+impossible non-monotonic log. TLC **must** report `Inv_LogLidMonotonic` violated
+(historically an 8-step counterexample within 8,091 distinct states).
+
+`run.sh` scores this inversely: a **violation is PASS**, a clean run is FAIL.
+Diff `LogReplicationBroken.tla` against `LogReplication.tla` to confirm the only
+change is the body of `Replicate`.
+
+### Running
+
+```bash
+# Expect: "Invariant Inv_LogLidMonotonic is violated." (this is the success case)
+java -cp tla2tools.jar tlc2.TLC -deadlock MCLogReplicationBroken
+
+# Or via the driver, which scores it correctly:
+./run.sh negative
+```
+
 
 

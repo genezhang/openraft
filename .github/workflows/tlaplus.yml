@@ -1,0 +1,87 @@
+name: TLA+ spec check
+
+# Model-checks the OpenRaft protocol TLA+ specs (tlaplus/).
+#
+# Two lanes, as proposed in the #1869 review:
+#   * fast  — bounded gate, runs on PRs that touch the specs OR the protocol
+#             handlers those specs model. Sub-minute; a required-status gate.
+#   * full  — larger state spaces, runs on a schedule (and on demand). Minutes
+#             to ~1 hr; not a per-PR blocker.
+#
+# Both lanes also run the deliberately-broken negative test, which MUST report a
+# violation — proving the checker catches the failure class it targets.
+
+on:
+  pull_request:
+    paths:
+      # the specs themselves
+      - 'tlaplus/**'
+      # the Rust protocol transitions the specs claim to model
+      # (kept in sync with tlaplus/TRACEABILITY.md)
+      - 'openraft/src/engine/**'
+      - 'openraft/src/vote/**'
+      - 'openraft/src/quorum/**'
+      - 'openraft/src/log_id/**'
+  schedule:
+    # full lane, Mondays 05:17 UTC (off the hour on purpose)
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: 'Which lane to run (fast|full)'
+        required: false
+        default: 'full'
+
+permissions:
+  contents: read
+
+jobs:
+  tlc:
+    name: model-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache tla2tools.jar
+        id: cache-tla
+        uses: actions/cache@v4
+        with:
+          path: tlaplus/tla2tools.jar
+          # bump this key when you intentionally move to a new TLC build
+          key: tla2tools-nightly-2026.07.18
+
+      - name: Download tla2tools.jar
+        if: steps.cache-tla.outputs.cache-hit != 'true'
+        run: |
+          # The results in REPRODUCE.md were produced on the TLC nightly
+          # 2026.07.18 (rev 30cc360). Nightlies are published on the
+          # tlaplus/tlaplus 'nightly' pre-release. A maintainer may prefer to
+          # pin a stable release tag instead (e.g. v1.8.0) — either works;
+          # PASS/FAIL verdicts are stable across builds, only exact state
+          # counts drift. Adjust the URL and the cache key together.
+          curl -fsSL -o tlaplus/tla2tools.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+
+      - name: Select lane
+        id: lane
+        run: |
+          # PRs and the manual 'fast' choice -> fast; schedule + manual 'full' -> full
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "lane=full" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "lane=${{ github.event.inputs.lane }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "lane=fast" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run TLC (${{ steps.lane.outputs.lane }} lane)
+        working-directory: tlaplus
+        env:
+          TLA_TOOLS: ${{ github.workspace }}/tlaplus/tla2tools.jar
+        run: ./run.sh ${{ steps.lane.outputs.lane }}
